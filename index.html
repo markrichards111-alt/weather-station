@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claremont Weather Station</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;1,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,300;0,8..60,400;1,8..60,300&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:        #f7f4ef;
+    --bg-card:   #faf8f4;
+    --ink:       #2b2318;
+    --ink-light: #7a6e62;
+    --ink-faint: #c8bfb0;
+    --red:       #b94040;
+    --blue:      #3a5a8a;
+    --green:     #3d7a5a;
+    --amber:     #a06020;
+    --border:    #ddd8cf;
+    --font-serif: 'Source Serif 4', 'Georgia', serif;
+    --font-display: 'Playfair Display', 'Georgia', serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { font-size: 16px; }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-weight: 300;
+    min-height: 100vh;
+    padding: 0 0 4rem;
+  }
+
+  header {
+    padding: 2.5rem 3rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  header h1 {
+    font-family: var(--font-display);
+    font-size: 1.6rem;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+  }
+
+  header h1 span {
+    font-style: italic;
+    font-weight: 400;
+    color: var(--ink-light);
+    font-size: 1.1rem;
+    margin-left: 0.6rem;
+  }
+
+  #status {
+    font-size: 0.78rem;
+    color: var(--ink-light);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  #status .dot {
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--ink-faint);
+    margin-right: 0.4em;
+    vertical-align: middle;
+    transition: background 0.4s;
+  }
+
+  #status.live .dot { background: #5a9a5a; }
+  #status.error .dot { background: var(--red); }
+
+  .summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 0 3rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .summary-item {
+    padding: 1.2rem 2rem 1.2rem 0;
+    min-width: 140px;
+    border-right: 1px solid var(--border);
+    margin-right: 2rem;
+  }
+
+  .summary-item:last-child { border-right: none; }
+
+  .summary-label {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-light);
+    margin-bottom: 0.25rem;
+  }
+
+  .summary-value {
+    font-family: var(--font-display);
+    font-size: 1.9rem;
+    font-weight: 400;
+    line-height: 1;
+    color: var(--ink);
+  }
+
+  .summary-value sup {
+    font-size: 0.9rem;
+    font-family: var(--font-serif);
+    font-weight: 300;
+    color: var(--ink-light);
+    margin-left: 0.1em;
+  }
+
+  .summary-trend {
+    font-size: 0.72rem;
+    color: var(--ink-light);
+    margin-top: 0.2rem;
+  }
+
+  .charts {
+    padding: 2rem 3rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2.5rem;
+  }
+
+  .chart-block {
+    position: relative;
+  }
+
+  .chart-title {
+    font-family: var(--font-display);
+    font-size: 0.85rem;
+    font-weight: 400;
+    font-style: italic;
+    color: var(--ink-light);
+    margin-bottom: 0.4rem;
+    letter-spacing: 0.02em;
+  }
+
+  .chart-container {
+    position: relative;
+    width: 100%;
+  }
+
+  svg {
+    display: block;
+    overflow: visible;
+  }
+
+  .axis path, .axis line {
+    stroke: var(--border);
+    stroke-width: 1;
+  }
+
+  .axis text {
+    font-family: var(--font-serif);
+    font-size: 11px;
+    fill: var(--ink-light);
+  }
+
+  .axis .domain { display: none; }
+
+  .grid line {
+    stroke: var(--border);
+    stroke-width: 0.5;
+    stroke-dasharray: none;
+  }
+
+  .grid .domain { display: none; }
+
+  .line-path {
+    fill: none;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .direct-label {
+    font-family: var(--font-serif);
+    font-size: 11px;
+    font-weight: 400;
+  }
+
+  .crosshair-line {
+    stroke: var(--ink-faint);
+    stroke-width: 1;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .tooltip {
+    position: absolute;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    padding: 0.6rem 0.9rem;
+    font-family: var(--font-serif);
+    font-size: 0.78rem;
+    color: var(--ink);
+    line-height: 1.6;
+    min-width: 140px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+  }
+
+  .tooltip strong {
+    font-weight: 400;
+    font-style: italic;
+    display: block;
+    color: var(--ink-light);
+    font-size: 0.72rem;
+    margin-bottom: 0.2rem;
+  }
+
+  .range-controls {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .range-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--ink-light);
+    font-family: var(--font-serif);
+    font-size: 0.75rem;
+    padding: 0.25rem 0.7rem;
+    cursor: pointer;
+    letter-spacing: 0.04em;
+    transition: all 0.15s;
+  }
+
+  .range-btn:hover, .range-btn.active {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+
+  .update-time {
+    font-size: 0.7rem;
+    color: var(--ink-faint);
+    margin-left: auto;
+    letter-spacing: 0.02em;
+  }
+
+  .no-data {
+    font-family: var(--font-serif);
+    font-style: italic;
+    color: var(--ink-faint);
+    font-size: 0.85rem;
+    padding: 2rem 0;
+  }
+
+  footer {
+    padding: 1.5rem 3rem 0;
+    border-top: 1px solid var(--border);
+    font-size: 0.72rem;
+    color: var(--ink-faint);
+    letter-spacing: 0.03em;
+  }
+
+  @media (max-width: 600px) {
+    header, .summary-bar, .charts, footer { padding-left: 1.25rem; padding-right: 1.25rem; }
+    .summary-item { min-width: 100px; padding-right: 1rem; margin-right: 1rem; }
+    .summary-value { font-size: 1.5rem; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Claremont Weather Station<span>Cape Town</span></h1>
+  <div id="status"><span class="dot"></span><span id="status-text">Loading...</span></div>
+</header>
+
+<div class="summary-bar" id="summary-bar">
+  <div class="summary-item">
+    <div class="summary-label">Air Temp</div>
+    <div class="summary-value" id="val-temp">--<sup>°C</sup></div>
+    <div class="summary-trend" id="trend-temp"></div>
+  </div>
+  <div class="summary-item">
+    <div class="summary-label">Pressure</div>
+    <div class="summary-value" id="val-pressure">--<sup>hPa</sup></div>
+    <div class="summary-trend" id="trend-pressure"></div>
+  </div>
+  <div class="summary-item">
+    <div class="summary-label">Humidity</div>
+    <div class="summary-value" id="val-humidity">--<sup>%</sup></div>
+    <div class="summary-trend" id="trend-humidity"></div>
+  </div>
+  <div class="summary-item">
+    <div class="summary-label">Light</div>
+    <div class="summary-value" id="val-lux">--<sup>lx</sup></div>
+    <div class="summary-trend" id="trend-lux"></div>
+  </div>
+</div>
+
+<div class="charts">
+  <div class="range-controls">
+    <button class="range-btn" data-hours="6">6 h</button>
+    <button class="range-btn active" data-hours="48">48 h</button>
+    <button class="range-btn" data-hours="168">7 d</button>
+    <span class="update-time" id="update-time"></span>
+  </div>
+
+  <div class="chart-block">
+    <div class="chart-title">Air temperature &mdash; °C</div>
+    <div class="chart-container" id="chart-temp"></div>
+  </div>
+
+  <div class="chart-block">
+    <div class="chart-title">Barometric pressure &mdash; hPa</div>
+    <div class="chart-container" id="chart-pressure"></div>
+  </div>
+
+  <div class="chart-block">
+    <div class="chart-title">Relative humidity &mdash; %</div>
+    <div class="chart-container" id="chart-humidity"></div>
+  </div>
+
+  <div class="chart-block">
+    <div class="chart-title">Illuminance &mdash; lux</div>
+    <div class="chart-container" id="chart-lux"></div>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<footer>
+  Claremont, Cape Town &middot; ESP32 / BME280 / VEML7700 &middot; Data via ThingSpeak
+</footer>
+
+<script>
+// ─── CONFIG ──────────────────────────────────────────────────────────────────
+const CHANNEL_ID = '3317038';
+const READ_KEY   = '';          // leave blank if channel is public
+const FIELDS = {
+  pressure:    { field: 1, color: '#3a5a8a', label: 'Pressure',    unit: 'hPa' },
+  temperature: { field: 2, color: '#b94040', label: 'Temperature', unit: '°C'  },
+  humidity:    { field: 3, color: '#3d7a5a', label: 'Humidity',    unit: '%'   },
+  lux:         { field: 5, color: '#a06020', label: 'Light',       unit: 'lx'  },
+};
+
+const CHART_MAP = [
+  { id: 'chart-temp',     key: 'temperature' },
+  { id: 'chart-pressure', key: 'pressure'    },
+  { id: 'chart-humidity', key: 'humidity'    },
+  { id: 'chart-lux',      key: 'lux'         },
+];
+
+const SUMMARY_MAP = {
+  temperature: 'temp',
+  pressure:    'pressure',
+  humidity:    'humidity',
+  lux:         'lux',
+};
+
+let currentHours = 48;
+let allData = {};
+
+// ─── FETCH ───────────────────────────────────────────────────────────────────
+async function fetchData(hours) {
+  const results = Math.min(hours * 6, 8000); // ~10-min intervals
+  const keyParam = READ_KEY ? `&api_key=${READ_KEY}` : '';
+  const url = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=${results}${keyParam}`;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const json = await resp.json();
+
+  const now = new Date();
+  const cutoff = new Date(now - hours * 3600 * 1000);
+
+  const parsed = { pressure: [], temperature: [], humidity: [], lux: [] };
+
+  json.feeds.forEach(f => {
+    const t = new Date(f.created_at);
+    if (t < cutoff) return;
+    const row = { t };
+    Object.entries(FIELDS).forEach(([key, cfg]) => {
+      const v = parseFloat(f[`field${cfg.field}`]);
+      row[key] = isNaN(v) ? null : v;
+    });
+    Object.keys(parsed).forEach(k => {
+      if (row[k] !== null && row[k] !== undefined) parsed[k].push({ t: row.t, v: row[k] });
+    });
+  });
+
+  return parsed;
+}
+
+// ─── SUMMARY STRIP ───────────────────────────────────────────────────────────
+function updateSummary(data) {
+  Object.entries(SUMMARY_MAP).forEach(([key, id]) => {
+    const series = data[key];
+    if (!series || series.length === 0) return;
+    const latest = series[series.length - 1].v;
+    const prev   = series.length > 6 ? series[series.length - 7].v : null;
+    const el = document.getElementById(`val-${id}`);
+    const tr = document.getElementById(`trend-${id}`);
+    const unit = FIELDS[key].unit;
+
+    let formatted;
+    if (key === 'lux') {
+      formatted = latest >= 1000 ? (latest/1000).toFixed(1) + 'k' : Math.round(latest);
+    } else if (key === 'pressure') {
+      formatted = latest.toFixed(1);
+    } else {
+      formatted = latest.toFixed(1);
+    }
+
+    el.innerHTML = `${formatted}<sup>${unit}</sup>`;
+
+    if (prev !== null) {
+      const diff = latest - prev;
+      const sign = diff > 0 ? '+' : '';
+      const absDiff = Math.abs(diff);
+      const diffStr = key === 'pressure' ? absDiff.toFixed(1) : absDiff.toFixed(1);
+      tr.textContent = `${sign}${diff > 0 ? '' : '-'}${diffStr} past hour`;
+      tr.style.color = diff > 0.1 ? '#5a7a3a' : diff < -0.1 ? '#9a4040' : 'var(--ink-faint)';
+    }
+  });
+}
+
+// ─── CHART ───────────────────────────────────────────────────────────────────
+function drawChart(containerId, series, cfg) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+
+  if (!series || series.length === 0) {
+    container.innerHTML = '<div class="no-data">No data in this window.</div>';
+    return;
+  }
+
+  const W = container.clientWidth || 800;
+  const H = Math.max(140, Math.min(200, W * 0.22));
+  const margin = { top: 10, right: 60, bottom: 28, left: 44 };
+  const w = W - margin.left - margin.right;
+  const h = H - margin.top - margin.bottom;
+
+  const svg = d3.select(container)
+    .append('svg')
+    .attr('width', W)
+    .attr('height', H);
+
+  const g = svg.append('g')
+    .attr('transform', `translate(${margin.left},${margin.top})`);
+
+  const xExt = d3.extent(series, d => d.t);
+  const yExt = d3.extent(series, d => d.v);
+  const yPad = (yExt[1] - yExt[0]) * 0.12 || 1;
+
+  const x = d3.scaleTime().domain(xExt).range([0, w]);
+  const y = d3.scaleLinear().domain([yExt[0] - yPad, yExt[1] + yPad]).range([h, 0]);
+
+  // Grid
+  const yTicks = y.ticks(4);
+  g.append('g').attr('class', 'grid')
+    .selectAll('line').data(yTicks).join('line')
+    .attr('x1', 0).attr('x2', w)
+    .attr('y1', d => y(d)).attr('y2', d => y(d))
+    .attr('stroke', 'var(--border)')
+    .attr('stroke-width', 0.5);
+
+  // Axes
+  const xAxis = d3.axisBottom(x)
+    .ticks(5)
+    .tickSize(0)
+    .tickPadding(8)
+    .tickFormat(d => {
+      const now = new Date();
+      const age = (now - d) / 3600000;
+      return age < 20 ? d3.timeFormat('%H:%M')(d) : d3.timeFormat('%-d %b')(d);
+    });
+
+  const yAxis = d3.axisLeft(y)
+    .tickValues(yTicks)
+    .tickSize(0)
+    .tickPadding(6);
+
+  g.append('g').attr('class', 'axis')
+    .attr('transform', `translate(0,${h})`)
+    .call(xAxis);
+
+  g.append('g').attr('class', 'axis').call(yAxis);
+
+  // Line
+  const line = d3.line()
+    .defined(d => d.v !== null)
+    .x(d => x(d.t))
+    .y(d => y(d.v))
+    .curve(d3.curveCatmullRom.alpha(0.5));
+
+  g.append('path')
+    .datum(series)
+    .attr('class', 'line-path')
+    .attr('stroke', cfg.color)
+    .attr('d', line);
+
+  // Direct label at end
+  const last = series[series.length - 1];
+  g.append('text')
+    .attr('class', 'direct-label')
+    .attr('x', x(last.t) + 6)
+    .attr('y', y(last.v))
+    .attr('dy', '0.35em')
+    .attr('fill', cfg.color)
+    .text(cfg.key === 'pressure' ? last.v.toFixed(1) : last.v.toFixed(1));
+
+  // Crosshair + tooltip
+  const crossV = g.append('line').attr('class', 'crosshair-line').attr('y1', 0).attr('y2', h);
+  const crossH = g.append('line').attr('class', 'crosshair-line').attr('x1', 0).attr('x2', w);
+  const dot    = g.append('circle').attr('r', 3).attr('fill', cfg.color).attr('stroke', 'var(--bg)').attr('stroke-width', 1.5).style('opacity', 0);
+
+  const bisect = d3.bisector(d => d.t).left;
+  const tooltip = document.getElementById('tooltip');
+
+  svg.append('rect')
+    .attr('width', W).attr('height', H)
+    .attr('fill', 'none').attr('pointer-events', 'all')
+    .on('mousemove touchmove', function(event) {
+      const [mx] = d3.pointer(event, g.node());
+      const date = x.invert(mx);
+      const i = bisect(series, date, 1);
+      const d0 = series[i - 1];
+      const d1 = series[i];
+      if (!d0) return;
+      const d = d1 && (date - d0.t > d1.t - date) ? d1 : d0;
+      const cx = x(d.t), cy = y(d.v);
+
+      crossV.attr('x1', cx).attr('x2', cx).style('opacity', 1);
+      crossH.attr('y1', cy).attr('y2', cy).style('opacity', 1);
+      dot.attr('cx', cx).attr('cy', cy).style('opacity', 1);
+
+      const timeStr = d3.timeFormat('%-d %b %Y, %H:%M')(d.t);
+      const valStr  = cfg.key === 'lux'
+        ? (d.v >= 1000 ? (d.v/1000).toFixed(2) + ' klx' : d.v.toFixed(0) + ' lx')
+        : `${d.v.toFixed(1)} ${cfg.unit}`;
+
+      tooltip.innerHTML = `<strong>${timeStr}</strong>${cfg.label}: ${valStr}`;
+
+      const rect = container.getBoundingClientRect();
+      const ex = event.clientX - rect.left;
+      const ey = event.clientY - rect.top;
+      tooltip.style.left = (ex + 14) + 'px';
+      tooltip.style.top  = (ey - 20) + 'px';
+      tooltip.style.opacity = 1;
+    })
+    .on('mouseleave touchend', () => {
+      crossV.style('opacity', 0);
+      crossH.style('opacity', 0);
+      dot.style('opacity', 0);
+      tooltip.style.opacity = 0;
+    });
+}
+
+// ─── RENDER ALL ──────────────────────────────────────────────────────────────
+function renderAll(data) {
+  CHART_MAP.forEach(({ id, key }) => {
+    drawChart(id, data[key], { ...FIELDS[key], key });
+  });
+  updateSummary(data);
+}
+
+// ─── LOAD ────────────────────────────────────────────────────────────────────
+async function load(hours) {
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('status-text');
+  statusEl.className = '';
+  statusText.textContent = 'Loading...';
+
+  try {
+    const data = await fetchData(hours);
+    allData = data;
+    renderAll(data);
+
+    statusEl.className = 'live';
+    statusText.textContent = 'Live';
+    const now = new Date();
+    document.getElementById('update-time').textContent =
+      'Updated ' + d3.timeFormat('%H:%M')(now);
+  } catch (e) {
+    statusEl.className = 'error';
+    statusText.textContent = 'Error loading data';
+    console.error(e);
+  }
+}
+
+// ─── RANGE BUTTONS ───────────────────────────────────────────────────────────
+document.querySelectorAll('.range-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentHours = parseInt(btn.dataset.hours);
+    load(currentHours);
+  });
+});
+
+// ─── RESIZE ──────────────────────────────────────────────────────────────────
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (Object.keys(allData).length) renderAll(allData); }, 200);
+});
+
+// ─── INIT ────────────────────────────────────────────────────────────────────
+load(currentHours);
+setInterval(() => load(currentHours), 5 * 60 * 1000); // refresh every 5 min
+</script>
+</body>
+</html>
