@@ -200,7 +200,7 @@
   }
 
   .tooltip {
-    position: absolute;
+    position: fixed;
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.15s;
@@ -213,6 +213,7 @@
     line-height: 1.6;
     min-width: 140px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+    z-index: 100;
   }
 
   .tooltip strong {
@@ -553,11 +554,16 @@ function drawChart(containerId, series, cfg) {
 
       tooltip.innerHTML = `<strong>${timeStr}</strong>${cfg.label}: ${valStr}`;
 
-      const rect = container.getBoundingClientRect();
-      const ex = event.clientX - rect.left;
-      const ey = event.clientY - rect.top;
-      tooltip.style.left = (ex + 14) + 'px';
-      tooltip.style.top  = (ey - 20) + 'px';
+      const tx = event.clientX;
+      const ty = event.clientY;
+      const tw = tooltip.offsetWidth || 160;
+      const th = tooltip.offsetHeight || 60;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const left = tx + 14 + tw > vw ? tx - tw - 14 : tx + 14;
+      const top  = ty + 14 + th > vh ? ty - th - 14 : ty + 14;
+      tooltip.style.left = left + 'px';
+      tooltip.style.top  = top  + 'px';
       tooltip.style.opacity = 1;
     })
     .on('mouseleave touchend', () => {
@@ -623,3 +629,4 @@ setInterval(() => load(currentHours), 5 * 60 * 1000); // refresh every 5 min
 </script>
 </body>
 </html>
+
