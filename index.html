@@ -351,10 +351,10 @@
 const CHANNEL_ID = '3317038';
 const READ_KEY   = '';          // leave blank if channel is public
 const FIELDS = {
-  pressure:    { field: 1, color: '#3a5a8a', label: 'Pressure',    unit: 'hPa' },
-  temperature: { field: 2, color: '#b94040', label: 'Temperature', unit: '°C'  },
-  humidity:    { field: 3, color: '#3d7a5a', label: 'Humidity',    unit: '%'   },
-  lux:         { field: 5, color: '#a06020', label: 'Light',       unit: 'lx'  },
+  pressure:    { field: 1, color: '#3a5a8a', label: 'Pressure',    unit: 'hPa', yMin:    990, yMax:  1030 },
+  temperature: { field: 2, color: '#b94040', label: 'Temperature', unit: '°C',  yMin:      0, yMax:    40 },
+  humidity:    { field: 3, color: '#3d7a5a', label: 'Humidity',    unit: '%',   yMin:     30, yMax:   100 },
+  lux:         { field: 5, color: '#a06020', label: 'Light',       unit: 'lx',  yMin:      0, yMax:  5000 },
 };
 
 const CHART_MAP = [
@@ -463,10 +463,13 @@ function drawChart(containerId, series, cfg) {
 
   const xExt = d3.extent(series, d => d.t);
   const yExt = d3.extent(series, d => d.v);
-  const yPad = (yExt[1] - yExt[0]) * 0.12 || 1;
+
+  // Hybrid: use climatological bounds but expand if data falls outside them
+  const yMin = Math.min(cfg.yMin, yExt[0]);
+  const yMax = Math.max(cfg.yMax, yExt[1]);
 
   const x = d3.scaleTime().domain(xExt).range([0, w]);
-  const y = d3.scaleLinear().domain([yExt[0] - yPad, yExt[1] + yPad]).range([h, 0]);
+  const y = d3.scaleLinear().domain([yMin, yMax]).range([h, 0]);
 
   // Grid
   const yTicks = y.ticks(4);
@@ -629,4 +632,5 @@ setInterval(() => load(currentHours), 5 * 60 * 1000); // refresh every 5 min
 </script>
 </body>
 </html>
+
 
