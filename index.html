@@ -17,6 +17,7 @@
     --blue:      #3a5a8a;
     --green:     #3d7a5a;
     --amber:     #a06020;
+    --pool:      #4a7a8a;
     --border:    #ddd8cf;
     --font-serif: 'Source Serif 4', 'Georgia', serif;
     --font-display: 'Playfair Display', 'Georgia', serif;
@@ -266,6 +267,11 @@
     padding: 2rem 0;
   }
 
+  /* Paired temperature charts sit closer together visually */
+  .chart-block.paired {
+    margin-bottom: -1rem;
+  }
+
   footer {
     padding: 1.5rem 3rem 0;
     border-top: 1px solid var(--border);
@@ -295,6 +301,11 @@
     <div class="summary-trend" id="trend-temp"></div>
   </div>
   <div class="summary-item">
+    <div class="summary-label">Pool Temp</div>
+    <div class="summary-value" id="val-pool">--<sup>°C</sup></div>
+    <div class="summary-trend" id="trend-pool"></div>
+  </div>
+  <div class="summary-item">
     <div class="summary-label">Pressure</div>
     <div class="summary-value" id="val-pressure">--<sup>hPa</sup></div>
     <div class="summary-trend" id="trend-pressure"></div>
@@ -319,9 +330,14 @@
     <span class="update-time" id="update-time"></span>
   </div>
 
-  <div class="chart-block">
+  <div class="chart-block paired">
     <div class="chart-title">Air temperature &mdash; °C</div>
     <div class="chart-container" id="chart-temp"></div>
+  </div>
+
+  <div class="chart-block">
+    <div class="chart-title">Pool water temperature &mdash; °C</div>
+    <div class="chart-container" id="chart-pool"></div>
   </div>
 
   <div class="chart-block">
@@ -343,22 +359,24 @@
 <div class="tooltip" id="tooltip"></div>
 
 <footer>
-  Claremont, Cape Town &middot; ESP32 / BME280 / VEML7700 &middot; Data via ThingSpeak
+  Claremont, Cape Town &middot; ESP32 / BME280 / VEML7700 / DS18B20 &middot; Data via ThingSpeak
 </footer>
 
 <script>
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const CHANNEL_ID = '3317038';
-const READ_KEY   = '';          // leave blank if channel is public
+const READ_KEY   = '';
 const FIELDS = {
-  pressure:    { field: 1, color: '#3a5a8a', label: 'Pressure',    unit: 'hPa', yMin:    990, yMax:  1030 },
-  temperature: { field: 2, color: '#b94040', label: 'Temperature', unit: '°C',  yMin:      0, yMax:    40 },
-  humidity:    { field: 3, color: '#3d7a5a', label: 'Humidity',    unit: '%',   yMin:     30, yMax:   100 },
-  lux:         { field: 5, color: '#a06020', label: 'Light',       unit: 'lx',  yMin:      0, yMax:  5000 },
+  pressure:    { field: 1, color: '#3a5a8a', label: 'Pressure',         unit: 'hPa', yMin:  990, yMax: 1030 },
+  temperature: { field: 2, color: '#b94040', label: 'Air temperature',  unit: '°C',  yMin:    0, yMax:   40 },
+  humidity:    { field: 3, color: '#3d7a5a', label: 'Humidity',         unit: '%',   yMin:   30, yMax:  100 },
+  pool:        { field: 4, color: '#4a7a8a', label: 'Pool temperature', unit: '°C',  yMin:   10, yMax:   35 },
+  lux:         { field: 5, color: '#a06020', label: 'Light',            unit: 'lx',  yMin:    0, yMax: 5000 },
 };
 
 const CHART_MAP = [
   { id: 'chart-temp',     key: 'temperature' },
+  { id: 'chart-pool',     key: 'pool'        },
   { id: 'chart-pressure', key: 'pressure'    },
   { id: 'chart-humidity', key: 'humidity'    },
   { id: 'chart-lux',      key: 'lux'         },
@@ -366,6 +384,7 @@ const CHART_MAP = [
 
 const SUMMARY_MAP = {
   temperature: 'temp',
+  pool:        'pool',
   pressure:    'pressure',
   humidity:    'humidity',
   lux:         'lux',
@@ -378,10 +397,7 @@ let allData = {};
 async function fetchData(hours) {
   const now = new Date();
   const cutoff = new Date(now - hours * 3600 * 1000);
-
-  // Use start/end timestamps - avoids the 8000-result cap problem
   const start = cutoff.toISOString();
-  const end   = now.toISOString();
   const keyParam = READ_KEY ? `&api_key=${READ_KEY}` : '';
   const url = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?start=${start}${keyParam}`;
 
@@ -389,17 +405,13 @@ async function fetchData(hours) {
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const json = await resp.json();
 
-  const parsed = { pressure: [], temperature: [], humidity: [], lux: [] };
+  const parsed = { pressure: [], temperature: [], humidity: [], pool: [], lux: [] };
 
   json.feeds.forEach(f => {
     const t = new Date(f.created_at);
-    const row = { t };
     Object.entries(FIELDS).forEach(([key, cfg]) => {
       const v = parseFloat(f[`field${cfg.field}`]);
-      row[key] = isNaN(v) ? null : v;
-    });
-    Object.keys(parsed).forEach(k => {
-      if (row[k] !== null && row[k] !== undefined) parsed[k].push({ t: row.t, v: row[k] });
+      if (!isNaN(v)) parsed[key].push({ t, v });
     });
   });
 
@@ -420,8 +432,6 @@ function updateSummary(data) {
     let formatted;
     if (key === 'lux') {
       formatted = latest >= 1000 ? (latest/1000).toFixed(1) + 'k' : Math.round(latest);
-    } else if (key === 'pressure') {
-      formatted = latest.toFixed(1);
     } else {
       formatted = latest.toFixed(1);
     }
@@ -431,9 +441,8 @@ function updateSummary(data) {
     if (prev !== null) {
       const diff = latest - prev;
       const sign = diff > 0 ? '+' : '';
-      const absDiff = Math.abs(diff);
-      const diffStr = key === 'pressure' ? absDiff.toFixed(1) : absDiff.toFixed(1);
-      tr.textContent = `${sign}${diff > 0 ? '' : '-'}${diffStr} past hour`;
+      const diffStr = Math.abs(diff).toFixed(1);
+      tr.textContent = `${sign}${diff >= 0 ? '' : '-'}${diffStr} past hour`;
       tr.style.color = diff > 0.1 ? '#5a7a3a' : diff < -0.1 ? '#9a4040' : 'var(--ink-faint)';
     }
   });
@@ -465,15 +474,12 @@ function drawChart(containerId, series, cfg) {
 
   const xExt = d3.extent(series, d => d.t);
   const yExt = d3.extent(series, d => d.v);
-
-  // Hybrid: use climatological bounds but expand if data falls outside them
   const yMin = Math.min(cfg.yMin, yExt[0]);
   const yMax = Math.max(cfg.yMax, yExt[1]);
 
   const x = d3.scaleTime().domain(xExt).range([0, w]);
   const y = d3.scaleLinear().domain([yMin, yMax]).range([h, 0]);
 
-  // Grid
   const yTicks = y.ticks(4);
   g.append('g').attr('class', 'grid')
     .selectAll('line').data(yTicks).join('line')
@@ -482,14 +488,12 @@ function drawChart(containerId, series, cfg) {
     .attr('stroke', 'var(--border)')
     .attr('stroke-width', 0.5);
 
-  // Axes
   const xAxis = d3.axisBottom(x)
     .ticks(5)
     .tickSize(0)
     .tickPadding(8)
     .tickFormat(d => {
-      const now = new Date();
-      const age = (now - d) / 3600000;
+      const age = (new Date() - d) / 3600000;
       return age < 20 ? d3.timeFormat('%H:%M')(d) : d3.timeFormat('%-d %b')(d);
     });
 
@@ -504,7 +508,6 @@ function drawChart(containerId, series, cfg) {
 
   g.append('g').attr('class', 'axis').call(yAxis);
 
-  // Line
   const line = d3.line()
     .defined(d => d.v !== null)
     .x(d => x(d.t))
@@ -517,7 +520,6 @@ function drawChart(containerId, series, cfg) {
     .attr('stroke', cfg.color)
     .attr('d', line);
 
-  // Direct label at end
   const last = series[series.length - 1];
   g.append('text')
     .attr('class', 'direct-label')
@@ -525,9 +527,8 @@ function drawChart(containerId, series, cfg) {
     .attr('y', y(last.v))
     .attr('dy', '0.35em')
     .attr('fill', cfg.color)
-    .text(cfg.key === 'pressure' ? last.v.toFixed(1) : last.v.toFixed(1));
+    .text(last.v.toFixed(1));
 
-  // Crosshair + tooltip
   const crossV = g.append('line').attr('class', 'crosshair-line').attr('y1', 0).attr('y2', h);
   const crossH = g.append('line').attr('class', 'crosshair-line').attr('x1', 0).attr('x2', w);
   const dot    = g.append('circle').attr('r', 3).attr('fill', cfg.color).attr('stroke', 'var(--bg)').attr('stroke-width', 1.5).style('opacity', 0);
@@ -601,9 +602,8 @@ async function load(hours) {
 
     statusEl.className = 'live';
     statusText.textContent = 'Live';
-    const now = new Date();
     document.getElementById('update-time').textContent =
-      'Updated ' + d3.timeFormat('%H:%M')(now);
+      'Updated ' + d3.timeFormat('%H:%M')(new Date());
   } catch (e) {
     statusEl.className = 'error';
     statusText.textContent = 'Error loading data';
@@ -630,7 +630,8 @@ window.addEventListener('resize', () => {
 
 // ─── INIT ────────────────────────────────────────────────────────────────────
 load(currentHours);
-setInterval(() => load(currentHours), 5 * 60 * 1000); // refresh every 5 min
+setInterval(() => load(currentHours), 5 * 60 * 1000);
 </script>
 </body>
 </html>
+
