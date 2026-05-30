@@ -325,8 +325,8 @@
 <div class="charts">
   <div class="range-controls">
     <button class="range-btn" data-hours="6">6 h</button>
-    <button class="range-btn active" data-hours="48">48 h</button>
-    <button class="range-btn" data-hours="168">7 d</button>
+    <button class="range-btn" data-hours="48">48 h</button>
+    <button class="range-btn active" data-hours="168">7 d</button>
     <span class="update-time" id="update-time"></span>
   </div>
 
@@ -390,7 +390,7 @@ const SUMMARY_MAP = {
   lux:         'lux',
 };
 
-let currentHours = 48;
+let currentHours = 168;
 let allData = {};
 
 // ─── FETCH ───────────────────────────────────────────────────────────────────
@@ -634,4 +634,5 @@ setInterval(() => load(currentHours), 5 * 60 * 1000);
 </script>
 </body>
 </html>
+
 
