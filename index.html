@@ -280,6 +280,17 @@
     letter-spacing: 0.03em;
   }
 
+  .range-sep { width: 1px; height: 1.2rem; background: var(--border); margin: 0 0.3rem; }
+
+  .date-input {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--ink-light);
+    font-family: var(--font-serif);
+    font-size: 0.75rem;
+    padding: 0.2rem 0.4rem;
+  }
+
   @media (max-width: 600px) {
     header, .summary-bar, .charts, footer { padding-left: 1.25rem; padding-right: 1.25rem; }
     .summary-item { min-width: 100px; padding-right: 1rem; margin-right: 1rem; }
@@ -327,6 +338,14 @@
     <button class="range-btn" data-hours="6">6 h</button>
     <button class="range-btn" data-hours="48">48 h</button>
     <button class="range-btn active" data-hours="168">7 d</button>
+    <span class="range-sep"></span>
+    <button class="range-btn" data-days="30">30 d</button>
+    <button class="range-btn" data-days="90">90 d</button>
+    <button class="range-btn" data-days="365">1 y</button>
+    <span class="range-sep"></span>
+    <input type="date" class="date-input" id="date-from" aria-label="From date">
+    <input type="date" class="date-input" id="date-to" aria-label="To date">
+    <button class="range-btn" id="range-go">Go</button>
     <span class="update-time" id="update-time"></span>
   </div>
 
@@ -359,13 +378,23 @@
 <div class="tooltip" id="tooltip"></div>
 
 <footer>
-  Claremont, Cape Town &middot; ESP32 / BME280 / VEML7700 / DS18B20 &middot; Data via ThingSpeak
+  Claremont, Cape Town &middot; ESP32 / BME280 / VEML7700 / DS18B20 &middot; Data via ThingSpeak and Google Sheets
 </footer>
 
 <script>
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const CHANNEL_ID = '3317038';
 const READ_KEY   = '';
+const SHEET_ID   = '15uoos8cGvBFTFUoZ1lEZRqIj8L3c88p8ktavzHPgv3A';
+
+// Column names on the Daily tab. lux has a daily maximum only.
+const DAILY_COLS = {
+  temperature: { min: 'temp_min',     max: 'temp_max',     mean: 'temp_mean' },
+  pressure:    { min: 'pressure_min', max: 'pressure_max', mean: 'pressure_mean' },
+  humidity:    { min: 'humidity_min', max: 'humidity_max', mean: 'humidity_mean' },
+  pool:        { min: 'pool_min',     max: 'pool_max',     mean: 'pool_mean' },
+  lux:         { max: 'lux_max' },
+};
 const FIELDS = {
   pressure:    { field: 1, color: '#3a5a8a', label: 'Pressure',         unit: 'hPa', yMin:  990, yMax: 1030 },
   temperature: { field: 2, color: '#b94040', label: 'Air temperature',  unit: '°C',  yMin:    0, yMax:   40 },
@@ -390,8 +419,9 @@ const SUMMARY_MAP = {
   lux:         'lux',
 };
 
-let currentHours = 168;
+let mode = { type: 'live', hours: 168 };
 let allData = {};
+let dailyCache = null;
 
 // ─── FETCH ───────────────────────────────────────────────────────────────────
 async function fetchData(hours) {
@@ -416,6 +446,66 @@ async function fetchData(hours) {
   });
 
   return parsed;
+}
+
+// ─── DAILY (GOOGLE SHEETS) ───────────────────────────────────────────────────
+function parseCSV(text) {
+  const rows = [];
+  let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+function parseSheetDate(s) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec((s || '').trim());   // dd/mm/yyyy
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], 12);
+  const d = new Date(s);
+  return isNaN(d) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12);
+}
+
+const num = s => { const v = parseFloat(s); return isNaN(v) ? null : v; };
+
+async function fetchDaily(from, to) {
+  if (!dailyCache || Date.now() - dailyCache.at > 3600000) {
+    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Daily`;
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const rows = parseCSV(await resp.text());
+    const idx = Object.fromEntries(rows[0].map((h, i) => [h.trim(), i]));
+    dailyCache = { at: Date.now(), idx, rows: rows.slice(1).filter(r => r.length > 1) };
+  }
+  const { rows, idx } = dailyCache;
+  const parsed = { pressure: [], temperature: [], humidity: [], pool: [], lux: [] };
+
+  rows.forEach(r => {
+    const t = parseSheetDate(r[idx.date]);
+    if (!t || t < from || t > to) return;
+    Object.entries(DAILY_COLS).forEach(([key, c]) => {
+      const max = num(r[idx[c.max]]);
+      if (max === null) return;
+      if (!c.mean) { parsed[key].push({ t, v: max, max }); return; }
+      const min = num(r[idx[c.min]]), mean = num(r[idx[c.mean]]);
+      if (min === null || mean === null) return;
+      parsed[key].push({ t, v: mean, min, max, mean });
+    });
+  });
+  Object.values(parsed).forEach(a => a.sort((p, q) => p.t - q.t));
+  return parsed;
+}
+
+// Keeps the summary strip live while a long-range view is showing.
+async function refreshSummary() {
+  try { updateSummary(await fetchData(2)); } catch (e) { console.error(e); }
 }
 
 // ─── SUMMARY STRIP ───────────────────────────────────────────────────────────
@@ -449,7 +539,7 @@ function updateSummary(data) {
 }
 
 // ─── CHART ───────────────────────────────────────────────────────────────────
-function drawChart(containerId, series, cfg) {
+function drawChart(containerId, series, cfg, xDomain) {
   const container = document.getElementById(containerId);
   container.innerHTML = '';
 
@@ -472,8 +562,13 @@ function drawChart(containerId, series, cfg) {
   const g = svg.append('g')
     .attr('transform', `translate(${margin.left},${margin.top})`);
 
-  const xExt = d3.extent(series, d => d.t);
-  const yExt = d3.extent(series, d => d.v);
+  const daily  = series.some(d => d.max !== undefined);
+  const banded = series.some(d => d.min !== undefined);
+  const xExt = xDomain || d3.extent(series, d => d.t);
+  const span = (xExt[1] - xExt[0]) / 86400000;
+  const yExt = banded
+    ? [d3.min(series, d => d.min), d3.max(series, d => d.max)]
+    : d3.extent(series, d => d.v);
   const yMin = Math.min(cfg.yMin, yExt[0]);
   const yMax = Math.max(cfg.yMax, yExt[1]);
 
@@ -493,6 +588,7 @@ function drawChart(containerId, series, cfg) {
     .tickSize(0)
     .tickPadding(8)
     .tickFormat(d => {
+      if (daily) return d3.timeFormat(span > 200 ? '%b %y' : '%-d %b')(d);
       const age = (new Date() - d) / 3600000;
       return age < 20 ? d3.timeFormat('%H:%M')(d) : d3.timeFormat('%-d %b')(d);
     });
@@ -512,7 +608,17 @@ function drawChart(containerId, series, cfg) {
     .defined(d => d.v !== null)
     .x(d => x(d.t))
     .y(d => y(d.v))
-    .curve(d3.curveCatmullRom.alpha(0.5));
+    .curve(daily ? d3.curveMonotoneX : d3.curveCatmullRom.alpha(0.5));
+
+  if (banded) {
+    g.append('path')
+      .datum(series)
+      .attr('fill', cfg.color)
+      .attr('opacity', 0.18)
+      .attr('d', d3.area()
+        .x(d => x(d.t)).y0(d => y(d.min)).y1(d => y(d.max))
+        .curve(d3.curveMonotoneX));
+  }
 
   g.append('path')
     .datum(series)
@@ -553,12 +659,16 @@ function drawChart(containerId, series, cfg) {
       crossH.attr('y1', cy).attr('y2', cy).style('opacity', 1);
       dot.attr('cx', cx).attr('cy', cy).style('opacity', 1);
 
-      const timeStr = d3.timeFormat('%-d %b %Y, %H:%M')(d.t);
-      const valStr  = cfg.key === 'lux'
-        ? (d.v >= 1000 ? (d.v/1000).toFixed(2) + ' klx' : d.v.toFixed(0) + ' lx')
-        : `${d.v.toFixed(1)} ${cfg.unit}`;
+      const timeStr = daily
+        ? d3.timeFormat('%a %-d %b %Y')(d.t)
+        : d3.timeFormat('%-d %b %Y, %H:%M')(d.t);
+      const luxStr = v => v >= 1000 ? (v/1000).toFixed(2) + ' klx' : v.toFixed(0) + ' lx';
+      let valStr;
+      if (banded) valStr = `${cfg.label}<br>${d.min.toFixed(1)} to ${d.max.toFixed(1)} ${cfg.unit}<br>mean ${d.mean.toFixed(1)} ${cfg.unit}`;
+      else if (cfg.key === 'lux') valStr = `${cfg.label}: ${daily ? 'daily max ' : ''}${luxStr(d.v)}`;
+      else valStr = `${cfg.label}: ${d.v.toFixed(1)} ${cfg.unit}`;
 
-      tooltip.innerHTML = `<strong>${timeStr}</strong>${cfg.label}: ${valStr}`;
+      tooltip.innerHTML = `<strong>${timeStr}</strong>${valStr}`;
 
       const tx = event.clientX;
       const ty = event.clientY;
@@ -582,23 +692,29 @@ function drawChart(containerId, series, cfg) {
 
 // ─── RENDER ALL ──────────────────────────────────────────────────────────────
 function renderAll(data) {
+  const all = Object.values(data).flat();
+  const daily = all.some(d => d.max !== undefined);
+  const xDomain = daily && all.length ? d3.extent(all, d => d.t) : null;
   CHART_MAP.forEach(({ id, key }) => {
-    drawChart(id, data[key], { ...FIELDS[key], key });
+    drawChart(id, data[key], { ...FIELDS[key], key }, xDomain);
   });
-  updateSummary(data);
+  if (!daily) updateSummary(data);
 }
 
 // ─── LOAD ────────────────────────────────────────────────────────────────────
-async function load(hours) {
+async function load() {
   const statusEl = document.getElementById('status');
   const statusText = document.getElementById('status-text');
   statusEl.className = '';
   statusText.textContent = 'Loading...';
 
   try {
-    const data = await fetchData(hours);
+    const data = mode.type === 'live'
+      ? await fetchData(mode.hours)
+      : await fetchDaily(mode.from, mode.to);
     allData = data;
     renderAll(data);
+    if (mode.type === 'daily') refreshSummary();
 
     statusEl.className = 'live';
     statusText.textContent = 'Live';
@@ -612,13 +728,43 @@ async function load(hours) {
 }
 
 // ─── RANGE BUTTONS ───────────────────────────────────────────────────────────
-document.querySelectorAll('.range-btn').forEach(btn => {
+const fromEl = document.getElementById('date-from');
+const toEl   = document.getElementById('date-to');
+const isoDay   = d => d3.timeFormat('%Y-%m-%d')(d);
+const dayStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0);
+const dayEnd   = d => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59);
+
+function setActive(btn) {
+  document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+document.querySelectorAll('.range-btn[data-hours], .range-btn[data-days]').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    currentHours = parseInt(btn.dataset.hours);
-    load(currentHours);
+    setActive(btn);
+    if (btn.dataset.hours) {
+      mode = { type: 'live', hours: parseInt(btn.dataset.hours) };
+    } else {
+      const to   = dayEnd(new Date());
+      const from = dayStart(new Date(Date.now() - (parseInt(btn.dataset.days) - 1) * 86400000));
+      mode = { type: 'daily', from, to };
+      fromEl.value = isoDay(from);
+      toEl.value   = isoDay(to);
+    }
+    load();
   });
+});
+
+document.getElementById('range-go').addEventListener('click', () => {
+  if (!fromEl.value || !toEl.value) return;
+  const [fy, fm, fd] = fromEl.value.split('-').map(Number);
+  const [ty, tm, td] = toEl.value.split('-').map(Number);
+  const from = new Date(fy, fm - 1, fd, 0, 0, 0);
+  const to   = new Date(ty, tm - 1, td, 23, 59, 59);
+  if (from > to) return;
+  setActive(document.getElementById('range-go'));
+  mode = { type: 'daily', from, to };
+  load();
 });
 
 // ─── RESIZE ──────────────────────────────────────────────────────────────────
@@ -629,8 +775,10 @@ window.addEventListener('resize', () => {
 });
 
 // ─── INIT ────────────────────────────────────────────────────────────────────
-load(currentHours);
-setInterval(() => load(currentHours), 5 * 60 * 1000);
+fromEl.value = isoDay(new Date(Date.now() - 29 * 86400000));
+toEl.value   = isoDay(new Date());
+load();
+setInterval(() => { if (mode.type === 'live') load(); else refreshSummary(); }, 5 * 60 * 1000);
 </script>
 </body>
 </html>
