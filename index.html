@@ -280,6 +280,42 @@
     letter-spacing: 0.03em;
   }
 
+  .range-table { margin-left: auto; align-self: center; padding: 0.8rem 0; }
+  .range-table table { border-collapse: collapse; font-size: 0.8rem; }
+  .range-table th {
+    font-weight: 400;
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-light);
+    text-align: right;
+    padding: 0 0 0.35rem 1.6rem;
+  }
+  .range-table th:first-child {
+    text-align: left;
+    padding-left: 0;
+    font-family: var(--font-display);
+    font-style: italic;
+    text-transform: none;
+    letter-spacing: 0.02em;
+    font-size: 0.75rem;
+  }
+  .range-table td {
+    text-align: right;
+    padding: 0.3rem 0 0.3rem 1.6rem;
+    border-top: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+  .range-table td:first-child {
+    text-align: left;
+    padding-left: 0;
+    color: var(--ink-light);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  @media (max-width: 900px) { .range-table { margin-left: 0; padding: 0.8rem 0 1rem; } }
+
   .range-sep { width: 1px; height: 1.2rem; background: var(--border); margin: 0 0.3rem; }
 
   .date-input {
@@ -330,6 +366,17 @@
     <div class="summary-label">Light</div>
     <div class="summary-value" id="val-lux">--<sup>lx</sup></div>
     <div class="summary-trend" id="trend-lux"></div>
+  </div>
+  <div class="range-table">
+    <table>
+      <thead>
+        <tr><th id="mm-period">&nbsp;</th><th>Air &deg;C</th><th>Pool &deg;C</th><th>Pressure hPa</th><th>Humidity %</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Min</td><td id="mm-min-temperature">--</td><td id="mm-min-pool">--</td><td id="mm-min-pressure">--</td><td id="mm-min-humidity">--</td></tr>
+        <tr><td>Max</td><td id="mm-max-temperature">--</td><td id="mm-max-pool">--</td><td id="mm-max-pressure">--</td><td id="mm-max-humidity">--</td></tr>
+      </tbody>
+    </table>
   </div>
 </div>
 
@@ -690,6 +737,33 @@ function drawChart(containerId, series, cfg, xDomain) {
     });
 }
 
+// ─── MIN / MAX TABLE ─────────────────────────────────────────────────────────
+function periodLabel(all, daily) {
+  const fmt = d3.timeFormat('%-d %b %Y');
+  if (!all.length) return 'No data in this window';
+  const first = d3.min(all, d => d.t);
+  const last  = d3.max(all, d => d.t);
+  if (daily) return `${fmt(first)} – ${fmt(last)}`;
+
+  const h = mode.hours;
+  let label = (h > 48 && h % 24 === 0) ? `Last ${h / 24} d` : `Last ${h} h`;
+  // flag it if the data returned starts well after the requested window
+  const cutoff = Date.now() - h * 3600000;
+  if (first - cutoff > 0.1 * h * 3600000) label += ` (data from ${d3.timeFormat('%-d %b')(first)})`;
+  return label;
+}
+
+function updateMinMax(data, all, daily) {
+  document.getElementById('mm-period').textContent = periodLabel(all, daily);
+  ['temperature', 'pool', 'pressure', 'humidity'].forEach(key => {
+    const s = data[key] || [];
+    const lo = s.length ? d3.min(s, d => d.min !== undefined ? d.min : d.v) : null;
+    const hi = s.length ? d3.max(s, d => d.max !== undefined ? d.max : d.v) : null;
+    document.getElementById(`mm-min-${key}`).textContent = lo === null ? '--' : lo.toFixed(1);
+    document.getElementById(`mm-max-${key}`).textContent = hi === null ? '--' : hi.toFixed(1);
+  });
+}
+
 // ─── RENDER ALL ──────────────────────────────────────────────────────────────
 function renderAll(data) {
   const all = Object.values(data).flat();
@@ -699,6 +773,7 @@ function renderAll(data) {
     drawChart(id, data[key], { ...FIELDS[key], key }, xDomain);
   });
   if (!daily) updateSummary(data);
+  updateMinMax(data, all, daily);
 }
 
 // ─── LOAD ────────────────────────────────────────────────────────────────────
@@ -782,5 +857,3 @@ setInterval(() => { if (mode.type === 'live') load(); else refreshSummary(); }, 
 </script>
 </body>
 </html>
-
-
