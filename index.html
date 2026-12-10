@@ -759,13 +759,15 @@ async function fetchRain(from, to) {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const rows = parseCSV(await resp.text());
-    const idx = Object.fromEntries(rows[0].map((h, i) => [h.trim(), i]));
+    // Column A = date, column B = rain_mm. Read by position, so it works whether or not
+    // Google treats the first row as a header (header text fails to parse and is skipped).
     const points = [];
-    rows.slice(1).forEach(r => {
-      const t = parseIsoDate(r[idx.date]);
-      const v = num(r[idx.rain_mm]);
+    rows.forEach(r => {
+      const t = parseIsoDate(r[0]);
+      const v = num(r[1]);
       if (t && v !== null) points.push({ t, v });
     });
+    console.info('Rainfall rows read:', points.length);
     points.sort((x, y) => x.t - y.t);
     rainCache = { at: Date.now(), points };
   }
