@@ -809,7 +809,7 @@ function drawRain(containerId, state, xDomain) {
   let dom = win.live ? [win.from, win.to] : (xDomain ? xDomain.slice() : [win.from, win.to]);
   if (dom[1] - dom[0] < 3600000) dom = [new Date(+dom[0] - 43200000), new Date(+dom[1] + 43200000)];
 
-  const series = points.filter(p => p.t >= dom[0] - 3600000 && p.t <= dom[1] + 3600000);
+  const series = points.filter(p => +p.t >= +dom[0] - 3600000 && +p.t <= +dom[1] + 3600000);   // + forces numbers; Date + number would make a string
   if (!series.length) {
     const fmtD = d3.timeFormat('%-d %b %Y');
     const loaded = rainCache ? rainCache.points : [];
